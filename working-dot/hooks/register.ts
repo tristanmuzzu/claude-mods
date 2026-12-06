@@ -8,10 +8,10 @@ const SERVER = 'ccd_session_mgmt'
 const RECHECK_MS = 15_000
 
 let working = false
-// True while the chat's last turn ended with background work still in flight
-// (a background shell, subagent, monitor or workflow, or a scheduled wakeup;
-// not an artifact's live-updates watch, which never ends):
-// paused, not done, so the dot stays until the turn that work wakes ends.
+// True while the chat's last turn ended with Claude still working in the
+// background: a subagent or a workflow that will report back and wake it.
+// A background command (a dev server, a CI watch, a wait loop), a monitor or a
+// scheduled wakeup is not Claude working, so it does not keep the dot.
 let pendingWork = false
 let disabled = false // set when the app refuses a rename (no desktop host, or a declined rename)
 let lastCheck = 0
@@ -67,24 +67,18 @@ function clearMark($: EngineInterface): Promise<unknown> {
   return chain
 }
 
-// A published artifact's live-updates watch: the engine keeps it open for
-// the life of the chat and does not count it as work in flight (it is
-// "ambient"), but Stop lists it without that flag, as a plain monitor.
-// Its description is the one mark it carries.
-function isArtifactWatch(t: unknown): boolean {
-  const d = (t as { description?: unknown } | null)?.description
-  return typeof d === 'string' && d.startsWith('live updates for artifact ')
-}
+// Background task types that are Claude itself still working: a subagent
+// (local or remote), a teammate, or a workflow of agents. Everything else the
+// engine lists (a shell, a monitor, an MCP task, an artifact's live-updates
+// watch) can run for hours with nobody working, so it never keeps the dot.
+const CLAUDE_WORK = /agent|teammate|workflow/i
 
-// Whether a Stop event says the chat will be woken again by work of its own.
-function hasPendingWork(e: {
-  background_tasks?: readonly unknown[]
-  session_crons?: readonly { recurring: boolean }[]
-}): boolean {
-  if ((e.background_tasks ?? []).some((t) => !isArtifactWatch(t))) return true
-  // A one-shot wakeup means "come back to this task"; a recurring schedule is
-  // a standing job, not unfinished work.
-  return (e.session_crons ?? []).some((c) => !c.recurring)
+// Whether a Stop event says Claude is still working in the background.
+export function hasPendingWork(e: { background_tasks?: readonly unknown[] }): boolean {
+  return (e.background_tasks ?? []).some((t) => {
+    const type = (t as { type?: unknown } | null)?.type
+    return typeof type === 'string' && CLAUDE_WORK.test(type)
+  })
 }
 
 export const register: Register = (on) => {
@@ -111,7 +105,7 @@ export const register: Register = (on) => {
     return next(e)
   })
 
-  // The main loop's Stop carries the background work still in flight.
+  // The main loop's Stop lists the background work still in flight.
   on('classic.Stop', async ($, e, next) => {
     pendingWork = hasPendingWork(e)
     return next(e)
