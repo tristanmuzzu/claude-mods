@@ -14,12 +14,11 @@ Fix login bug         <- idle
 - A brand-new chat gets the dot about 5 seconds into its first turn, after the
   app has named it.
 - A dot left over from a crash or restart is cleared when that chat starts again.
-- The dot means Claude is working. It stays while a chat waits on a subagent
-  or workflow of its own, because those are Claude still at work and wake the
-  chat when they finish. A background command (a dev server, a test watcher, a
-  CI watch), a monitor or a scheduled wakeup does not keep it: those can run
-  for hours while nobody works. When one of them wakes the chat, the dot comes
-  back for that turn. Stopping a chat yourself clears it.
+- The dot stays while a chat is paused on its own background work (a background
+  command, subagent, monitor or workflow, or a scheduled wakeup) and comes off
+  only when the turn that work wakes ends with nothing left in flight. Stopping
+  a chat yourself clears it. A published artifact's live-updates watch does
+  not count: it stays open for the life of the chat but is not unfinished work.
 - If the app refuses a rename (for example you decline one on a chat you
   titled yourself), the mod stops renaming that chat until it restarts.
 
