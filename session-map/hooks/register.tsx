@@ -65,6 +65,7 @@ import {
   saidOf,
   settle,
   short,
+  slash,
   since,
   stories,
   str,
@@ -194,6 +195,7 @@ export const register: Register = on => {
     return {
       result: JSON.stringify({
         lastError,
+        self,
         git: gitTrouble.last,
         probe: p,
         isWorking: l.isWorking,
@@ -1095,7 +1097,7 @@ async function noteWrap($: EngineInterface, args: Record<string, unknown>) {
  * after the folder the chat started in, under `projects/` in its config folder.
  */
 async function transcriptOf($: EngineInterface, id: string): Promise<string | null> {
-  const base = `${(await $.env.get('CLAUDE_CONFIG_DIR')) || `${(await $.env.get('HOME')) ?? ''}/.claude`}/projects`
+  const base = `${(await $.env.get('CLAUDE_CONFIG_DIR')) || `${await homeOf($)}/.claude`}/projects`
   const guess = `${base}/${(await $.session.cwd()).replace(/[^A-Za-z0-9]/g, '-')}/${id}.jsonl`
   if (await $.fs.stat(guess).catch(() => null)) return guess
   for (const d of await $.fs.list(base).catch(() => [])) {
@@ -1367,6 +1369,17 @@ async function checkPrs($: EngineInterface) {
 
 // ---------------------------------------------------------------- other chats
 
+async function isWindows($: EngineInterface): Promise<boolean> {
+  return (await $.session.info().catch(() => null))?.platform === 'windows'
+}
+
+/** Your home folder. Windows sets no HOME of its own; one set by hand there is not where Claude Code looks. */
+async function homeOf($: EngineInterface): Promise<string> {
+  const home = await $.env.get('HOME')
+  const profile = await $.env.get('USERPROFILE')
+  return slash(((await isWindows($)) ? profile || home : home || profile) ?? '')
+}
+
 /**
  * This chat's id in the desktop app, and where the maps share their notes: outside ~/.claude,
  * which is often a git repository the map would then report as changed. Nothing outside the app.
@@ -1378,7 +1391,12 @@ async function knowSelf($: EngineInterface) {
     const text = r.content.map(c => ('text' in c ? String(c.text) : '')).join('')
     const id = str((JSON.parse(text) as { sessionId?: unknown }).sessionId)
     if (!id) return
-    const state = (await $.env.get('XDG_STATE_HOME')) || `${(await $.env.get('HOME')) ?? ''}/.local/state`
+    const home = await homeOf($)
+    const state = (await $.env.get('XDG_STATE_HOME')) || (home && `${home}/.local/state`)
+    if (!state) {
+      lastError = 'knowSelf: no home folder'
+      return
+    }
     self = { id, dir: `${state}/claude-session-map/chats` }
   } catch (err) {
     // A terminal session, or an app without session tools: no board, nothing shared.
@@ -1433,7 +1451,12 @@ async function planModels($: EngineInterface) {
 
 /** Reads the other maps' notes, and the app's list of chats now and then; redraws only on a change. */
 async function lookAround($: EngineInterface) {
-  if (!self) return
+  if (!self) {
+    // The app's tools can connect after session.start, where the first ask then fails: ask again.
+    await knowSelf($)
+    if (!self) return
+    scheduleShare($)
+  }
   try {
     const now = Date.now()
     const was = await read($, others)
@@ -1470,10 +1493,15 @@ async function lookAround($: EngineInterface) {
  */
 async function readSeen($: EngineInterface, ids: string[]): Promise<Record<string, Seen>> {
   if (!records.dirs) {
-    const home = (await $.env.get('HOME')) ?? ''
+    const home = await homeOf($)
     const config = (await $.env.get('XDG_CONFIG_HOME')) || `${home}/.config`
+    const roaming = (await $.env.get('APPDATA')) || `${home}/AppData/Roaming`
     const dirs: string[] = []
-    for (const base of [`${config}/Claude/claude-code-sessions`, `${home}/Library/Application Support/Claude/claude-code-sessions`]) {
+    for (const base of [
+      `${config}/Claude/claude-code-sessions`,
+      `${home}/Library/Application Support/Claude/claude-code-sessions`,
+      `${slash(roaming)}/Claude/claude-code-sessions`,
+    ]) {
       for (const account of await $.fs.list(base).catch(() => [])) {
         if (account.kind !== 'dir') continue
         for (const org of await $.fs.list(`${base}/${account.name}`).catch(() => [])) {
@@ -1504,9 +1532,10 @@ async function readSeen($: EngineInterface, ids: string[]): Promise<Record<strin
 async function openChat($: EngineInterface, r: ChatRow) {
   if (!r.link) return
   const fail = (err: unknown) => ({ exitCode: -1, stderr: String(err) })
-  // xdg-open on Linux, open on macOS; either hands the link to the app and returns.
-  let run = await $.process.run(['xdg-open', r.link], { timeoutMs: 8000 }).catch(fail)
-  if (run.exitCode !== 0) run = await $.process.run(['open', r.link], { timeoutMs: 8000 }).catch(fail)
+  // Each hands the link to the app and returns: Windows' own link handler, xdg-open on Linux, open on macOS.
+  const windows = await isWindows($)
+  let run = await $.process.run(windows ? ['rundll32.exe', 'url.dll,FileProtocolHandler', r.link] : ['xdg-open', r.link], { timeoutMs: 8000 }).catch(fail)
+  if (run.exitCode !== 0 && !windows) run = await $.process.run(['open', r.link], { timeoutMs: 8000 }).catch(fail)
   if (run.exitCode !== 0) $.ui.toast(`Could not open ${r.title}: ${String(run.stderr).trim().slice(0, 120) || 'no opener found'}`)
 }
 
@@ -1644,11 +1673,39 @@ async function toggleMore($: EngineInterface, key: string) {
  */
 const EDITORS = ['code', 'cursor', 'zed', 'zeditor', 'codium', 'subl', 'gnome-text-editor', 'gedit', 'kate']
 
+/**
+ * Starts the editor apart from the map's own process. The names travel as environment variables, so
+ * nothing in a file's name is read as PowerShell; a Windows path cannot hold the quote around it.
+ * An editor's `.cmd` starter gets no console window of its own.
+ */
+const START = `Start-Process -FilePath $env:MAP_EDITOR -ArgumentList ('"' + $env:MAP_FILE + '"') -WindowStyle $env:MAP_WINDOW`
+
+async function editOnWindows($: EngineInterface, path: string) {
+  const fail = (err: unknown) => ({ exitCode: -1, stdout: '', stderr: String(err) })
+  let editor = 'notepad.exe'
+  for (const name of EDITORS) {
+    // `$PATH:` keeps `where` out of the current folder, where a project could hold a `code.cmd`.
+    const where = await $.process.run(['where.exe', `$PATH:${name}`], { timeoutMs: 3000 }).catch(fail)
+    const hit = where.exitCode === 0 ? where.stdout.split(/\r?\n/).find(x => /\.(exe|cmd)$/i.test(x.trim())) : undefined
+    if (!hit) continue
+    editor = hit.trim()
+    break
+  }
+  return $.process
+    .run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', START], {
+      timeoutMs: 15000,
+      env: { MAP_EDITOR: editor, MAP_FILE: path.replace(/\//g, '\\'), MAP_WINDOW: /\.cmd$/i.test(editor) ? 'Hidden' : 'Normal' },
+    })
+    .catch(fail)
+}
+
 async function openInEditor($: EngineInterface, path: string) {
   const fail = (err: unknown) => ({ exitCode: -1, stderr: String(err) })
   let r: { exitCode: number; stderr: string } = { exitCode: -1, stderr: 'no editor found' }
-  let found = false
-  for (const editor of EDITORS) {
+  const windows = await isWindows($)
+  let found = windows
+  if (windows) r = await editOnWindows($, path)
+  for (const editor of windows ? [] : EDITORS) {
     const which = await $.process.run(['which', editor], { timeoutMs: 3000 }).catch(fail)
     if (which.exitCode !== 0) continue
     found = true
@@ -1780,11 +1837,11 @@ async function rebase($: EngineInterface, repo: Repo, since: number): Promise<Re
   return { ...repo, headAtStart: before?.trim() || repo.headAtStart, baseline }
 }
 
-/** Lines in each of a few files git does not track yet; a binary file counts 0. */
+/** Lines in each of a few files git does not track yet; a binary file counts 0. Git's own grep, as Windows has no other. */
 async function lineCounts($: EngineInterface, root: string, rels: string[]): Promise<Record<string, number>> {
   if (!rels.length) return {}
   try {
-    const r = await $.process.run(['grep', '-cIH', '', '--', ...rels.map(x => `${root}/${x}`)], { timeoutMs: 8000 })
+    const r = await $.process.run(['git', '-C', root, '--literal-pathspecs', 'grep', '--untracked', '--no-color', '-cI', '-e', '', '--', ...rels], { timeoutMs: 8000 })
     return parseCounts(r.stdout, root)
   } catch {
     return {}

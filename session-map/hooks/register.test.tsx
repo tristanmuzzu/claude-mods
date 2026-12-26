@@ -5,7 +5,7 @@ import { colorAt, ease, FADE_MS, follow, isFading, mix } from './fade'
 import { dwell, DWELL_MS, layered, LAYER_MS, stack } from './motion'
 import { appChats, chatRows, cleanTitle, isUnseen, modelWindows, noteOf, seenOf } from './chats'
 import { cutDiff, parseCounts, parseLog, parseStatus } from './git'
-import { applyPlan, bgAfterPrompt, heldLive, HOLD_MS, bgFromStop, bgStarted, changeGroups, clip, diffRows, EMPTY, fileRows, lineOf, newTurn, saidOf, place, prStatusOf, prWords, promptText, settle, stories } from './model'
+import { applyPlan, bgAfterPrompt, heldLive, HOLD_MS, bgFromStop, bgStarted, changeGroups, clip, diffRows, EMPTY, describe, fileRows, lineOf, newTurn, saidOf, place, prStatusOf, prWords, promptText, settle, slash, stories } from './model'
 
 /** A pane Button by its key without the press count the pane adds to every key (see pressKey). */
 async function button(ui: { findAll: (q: { type: string }) => Promise<{ key: string | undefined; text?: string }[]> }, key: string) {
@@ -37,8 +37,9 @@ const WRAP = 'mcp__ccd_turn__wrap_up'
 
 // Nothing sits beneath the plugin: these hooks stand for the engine. A test that stands in for
 // one of them itself names it in `own`.
-function engine(on: any, own: string[] = []) {
+function engine(on: any, own: string[] = [], platform = 'linux') {
   const real = on
+  real('session.info', () => ({ value: { platform } }))
   on = (event: string, ...rest: unknown[]) => (own.includes(event) ? undefined : real(event, ...rest))
   on('command.register', () => ({ value: { command: 'map' } }))
   on('tool.register', () => ({ value: { tool: 'mcp__session-map__inspect' } }))
@@ -69,6 +70,9 @@ function engine(on: any, own: string[] = []) {
     return { result: {}, text: 'ok' }
   })
 }
+
+/** A path as a hook on `fs` hears it, spelled the same whichever system runs the tests. */
+const unix = (p: unknown) => String(p).replace(/\\/g, '/').replace(/^[A-Za-z]:(?=\/home\/)/, '')
 
 const opened: string[][] = []
 const toasts: string[] = []
@@ -440,7 +444,7 @@ test('a new file outside git opens whole, not just the first lines kept while it
   engine(on)
   const DOCS = '/home/tristan/Documents/Projects/Idea'
   const body = Array.from({ length: 120 }, (_, i) => `line ${i + 1}`).join('\n') + '\n'
-  on('fs.read', (_: unknown, e: any) => ({ value: e.path === `${DOCS}/Reel.tsx` ? body : '' }))
+  on('fs.read', (_: unknown, e: any) => ({ value: unix(e.path) === `${DOCS}/Reel.tsx` ? body : '' }))
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.prompt.submit({ text: 'Make a reel' } as any)
   await ($ as any).turn.start({ text: 'Make a reel', turnId: 'main-1' })
@@ -477,7 +481,7 @@ test('a chat the map missed is told again from its transcript', async ($, on) =>
   on('session.id', () => ({ value: 'chat-1' }))
   on('env.get', (_: unknown, e: any) => ({ value: e.name === 'HOME' ? '/home/t' : undefined }))
   on('session.cwd', () => ({ value: '/' }))
-  on('fs.stat', (_: unknown, e: any) => (String(e.path).endsWith('/projects/-/chat-1.jsonl') ? { value: { kind: 'file', size: 1, mtimeMs: 1, isLink: false } } : { error: 'no such file' }))
+  on('fs.stat', (_: unknown, e: any) => (unix(e.path).endsWith('/projects/-/chat-1.jsonl') ? { value: { kind: 'file', size: 1, mtimeMs: 1, isLink: false } } : { deny: 'no such file' }))
   on('process.run', (_: unknown, e: any) => {
     if (e.argv?.[0] === 'tail') {
       asked = e.argv
@@ -956,7 +960,7 @@ test('a chat resumed after a restart is told again once its new transcript appea
   on('session.id', () => ({ value: 'chat-2' }))
   on('env.get', (_: unknown, e: any) => ({ value: e.name === 'HOME' ? '/home/t' : undefined }))
   on('session.cwd', () => ({ value: '/' }))
-  on('fs.stat', (_: unknown, e: any) => (exists && String(e.path).endsWith('/projects/-/chat-2.jsonl') ? { value: { kind: 'file', size: 1, mtimeMs: 1, isLink: false } } : { deny: 'no such file' }))
+  on('fs.stat', (_: unknown, e: any) => (exists && unix(e.path).endsWith('/projects/-/chat-2.jsonl') ? { value: { kind: 'file', size: 1, mtimeMs: 1, isLink: false } } : { deny: 'no such file' }))
   on('process.run', (_: unknown, e: any) => {
     if (e.argv?.[0] === 'tail') {
       reads++
@@ -1024,4 +1028,119 @@ test('the card holds what it shows for a moment, unless what comes next needs yo
   expect(dwell(a.shown, 'asking', 'asking', true, 300).shown.hero).toBe('asking')
   // The same state with a newer timer is no change: it keeps its start.
   expect(dwell(a.shown, 'thinking 2s', 'thinking', false, 300).shown).toEqual({ hero: 'thinking 2s', id: 'thinking', at: 0 })
+})
+
+// ---------------------------------------------------------------- Windows
+
+const WIN = 'C:\\Users\\t\\projects\\caught'
+const ran = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+
+test('a Windows path gets one spelling, and a Linux one keeps its backslashes', () => {
+  expect(slash('c:\\Users\\t\\a.ts')).toBe('C:/Users/t/a.ts')
+  expect(slash('\\\\server\\share\\a.ts')).toBe('//server/share/a.ts')
+  expect(slash('/home/t/odd\\name.ts')).toBe('/home/t/odd\\name.ts')
+  expect(describe('Read', { file_path: `${WIN}\\src\\a.ts` })).toBe('Reading a.ts')
+  expect(place(`${WIN}\\src\\a.ts`)).toEqual({ root: 'caught', rel: 'src/a.ts' })
+  expect(place('C:\\Users\\t\\.claude\\docs\\x.md')).toEqual({ root: 'Claude config', rel: 'docs/x.md' })
+  expect(place('C:\\Users\\t\\AppData\\Roaming\\Claude\\scratch-workspaces\\a\\b\\c\\x.md')).toEqual({ root: "This chat's folder", rel: 'x.md' })
+  expect(place('C:\\Users\\t\\AppData\\Local\\Temp\\claude\\s\\1\\scratchpad\\x.py')).toEqual({ root: 'Scratchpad', rel: 'x.py' })
+  // A file with Windows line ends still gives the edit its line.
+  expect(lineOf('one\r\ntwo\r\nthree\r\n', 'two\nthree')).toBe(2)
+})
+
+test('a PowerShell command is told as a Bash one is', () => {
+  expect(describe('PowerShell', { command: 'npm test', description: 'Run the tests' })).toBe('Run the tests')
+  expect(bgStarted('PowerShell', { run_in_background: true, description: 'Serve it' }, 'running in background with ID: b7x9k2', 1, 'x')).toMatchObject({ id: 'b7x9k2', kind: 'shell' })
+  const url = 'https://github.com/t/caught/pull/7'
+  const l = settle({ ...EMPTY }, { id: 'x', tool: 'PowerShell', args: { command: 'gh pr create' }, kind: 'run', label: 'pr', at: 1, ok: true, text: url, agent: null }, 2)
+  expect(l.results[0]?.href).toBe(url)
+})
+
+test('on Windows an edit is matched to its git project, new files are counted and the editor opens', async ($, on) => {
+  engine(on, ['process.run'], 'windows')
+  const calls: { argv: string[]; env?: Record<string, string> }[] = []
+  let isEdited = false
+  on('session.cwd', () => ({ value: 'C:\\Users\\t' }))
+  on('fs.stat', () => ({ value: { kind: 'dir', size: 0, mtimeMs: 1, isLink: false } }))
+  on('process.run', (_: unknown, e: any) => {
+    const a: string[] = e.argv
+    calls.push({ argv: a, env: e.env ?? e.options?.env ?? e.init?.env })
+    if (a[0] === 'git' && a[2] === 'C:/Users/t/projects/caught') {
+      if (a[3] === 'rev-parse' && a[4] === '--show-toplevel') return ran('C:/Users/t/projects/caught\n')
+      if (a[3] === 'rev-parse') return ran('abc\n')
+      if (a[3] === 'status') return ran(isEdited ? '## main...origin/main\n M a.ts\n?? new.ts\n' : '## main...origin/main\n')
+      if (a[3] === 'diff') return ran(isEdited ? '2\t1\ta.ts\n' : '')
+      if (a.includes('grep')) return ran('new.ts:41\n')
+    }
+    if (a[0] === 'where.exe') return a[1] === '$PATH:code' ? ran('C:\\VS Code\\bin\\code\r\nC:\\VS Code\\bin\\code.cmd\r\n') : ran('', 1)
+    if (a[0] === 'powershell.exe') return ran('')
+    return ran('', 128)
+  })
+  await $.session.start({ cwd: 'C:\\Users\\t', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'Fix it' } as any)
+  await ($ as any).turn.start({ text: 'Fix it', turnId: 'w1' })
+  // As the edit lands: the map has taken its first look by now.
+  isEdited = calls.some(c => c.argv[3] === 'status')
+  await $.tool.call({ tool: 'Edit', file_path: `${WIN}\\a.ts`, old_string: 'one\n', new_string: 'two\n' })
+  isEdited = true
+  await ($ as any).turn.complete({ answer: '', durationMs: 5, isAborted: false, turnId: 'w1', reason: 'answer' })
+  for (let i = 0; i < 100 && !calls.some(c => c.argv.includes('grep')); i++) await new Promise(r => setTimeout(r, 10))
+  await new Promise(r => setTimeout(r, 50))
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await press(ui, 'group-btn:C:/Users/t/projects/caught')
+  expect((await texts(ui)).join('\n')).toContain('+41')
+  await press(ui, 'edit:C:/Users/t/projects/caught/a.ts')
+  const start = calls.find(c => c.argv[0] === 'powershell.exe')
+  expect(start?.env).toEqual({ MAP_EDITOR: 'C:\\VS Code\\bin\\code.cmd', MAP_FILE: `${WIN}\\a.ts`, MAP_WINDOW: 'Hidden' })
+  expect(calls.some(c => ['which', 'setsid', 'gio', 'grep'].includes(c.argv[0] ?? ''))).toBe(false)
+  await ui.unmount()
+})
+
+test('on Windows the transcript and the notes are found under your profile, even when the app answers late', async ($, on) => {
+  engine(on, ['process.run'], 'windows')
+  const now = Date.now()
+  const wrote: string[] = []
+  const listed: string[] = []
+  const runs: string[][] = []
+  let asks = 0
+  on('mcp.call', (_: unknown, e: any) => {
+    // The app's tools are still connecting when the chat starts.
+    if (e.tool === 'get_session' && ++asks === 1) return { value: { isError: true, content: [{ type: 'text', text: 'not connected' }] } }
+    const text =
+      e.tool === 'get_session'
+        ? JSON.stringify({ sessionId: 'local_me' })
+        : JSON.stringify([{ sessionId: 'local_b', title: 'Thesis review', lastActivityAt: new Date(now).toISOString(), link: 'claude://claude.ai/epitaxy/local_b' }])
+    return { value: { isError: false, content: [{ type: 'text', text }] } }
+  })
+  on('session.id', () => ({ value: 'chat-3' }))
+  on('session.cwd', () => ({ value: 'C:\\Users\\t' }))
+  on('env.get', (_: unknown, e: any) => ({ value: ({ USERPROFILE: 'C:\\Users\\t', APPDATA: 'C:\\Users\\t\\AppData\\Roaming' } as Record<string, string>)[e.name] }))
+  on('fs.stat', (_: unknown, e: any) => (unix(e.path) === 'C:/Users/t/.claude/projects/C--Users-t/chat-3.jsonl' ? { value: { kind: 'file', size: 1, mtimeMs: 1, isLink: false } } : { deny: 'no such file' }))
+  on('fs.list', (_: unknown, e: any) => {
+    listed.push(unix(e.path))
+    return { value: unix(e.path).endsWith('/chats') ? [{ name: 'local_b.json', kind: 'file', size: 10, mtimeMs: now, isLink: false }] : [] }
+  })
+  on('fs.read', () => ({ value: JSON.stringify(noteOf('local_b', { mood: 'waiting', eyebrow: 'Your call', headline: 'Send it?' }, false, false, true, [], now)) }))
+  on('fs.write', (_: unknown, e: any) => {
+    wrote.push(unix(e.path))
+    return { value: undefined }
+  })
+  on('process.run', (_: unknown, e: any) => {
+    runs.push(e.argv)
+    if (e.argv[0] === 'python3') return ran(`${JSON.stringify({ type: 'user', timestamp: new Date(now - 60_000).toISOString(), message: { content: 'An earlier request' } })}\n`)
+    return e.argv[0] === 'rundll32.exe' ? ran('') : ran('', 128)
+  })
+  await $.session.start({ cwd: 'C:\\Users\\t', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'Go on' } as any)
+  for (let i = 0; i < 100 && !(wrote.length && runs.some(a => a[0] === 'python3')); i++) await new Promise(r => setTimeout(r, 10))
+  await new Promise(r => setTimeout(r, 50))
+  expect(asks).toBeGreaterThan(1)
+  expect(runs.find(a => a[0] === 'python3')?.at(-1)).toBe('C:/Users/t/.claude/projects/C--Users-t/chat-3.jsonl')
+  expect([...new Set(wrote)]).toEqual(['C:/Users/t/.local/state/claude-session-map/chats/local_me.json'])
+  expect(listed).toContain('C:/Users/t/AppData/Roaming/Claude/claude-code-sessions')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await press(ui, 'chat:local_b')
+  expect(runs.at(-1)).toEqual(['rundll32.exe', 'url.dll,FileProtocolHandler', 'claude://claude.ai/epitaxy/local_b'])
+  await ui.unmount()
 })

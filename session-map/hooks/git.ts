@@ -9,7 +9,7 @@ export function topOf(rel: string): string {
   return i > 0 ? rel.slice(0, i) : ''
 }
 
-/** `grep -cH` output (`path:count` per line) as counts by path inside the repository. */
+/** `git grep -c` output (`path:count` per line) as counts by path inside the repository. */
 export function parseCounts(out: string, root: string): Record<string, number> {
   const counts: Record<string, number> = {}
   for (const line of out.split('\n')) {

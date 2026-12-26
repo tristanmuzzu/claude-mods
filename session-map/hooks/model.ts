@@ -40,6 +40,7 @@ export function describe(tool: string, a: Record<string, unknown>): string {
   const path = pathOf(a)
   switch (tool) {
     case 'Bash':
+    case 'PowerShell':
       return str(a.description) || clip(str(a.command), 70)
     case 'Read':
       return `Reading ${base(path)}`
@@ -70,7 +71,16 @@ export function describe(tool: string, a: Record<string, unknown>): string {
 }
 
 export function pathOf(a: Record<string, unknown>): string {
-  return str(a.file_path) || str(a.notebook_path)
+  return slash(str(a.file_path) || str(a.notebook_path))
+}
+
+/**
+ * A Windows path (`c:\x\y`) as git spells it (`C:/x/y`), so one spelling reaches the rest of the
+ * map; any other path as it is, since a backslash is an ordinary letter in a Linux file name.
+ */
+export function slash(path: string): string {
+  if (!/^(?:[A-Za-z]:[\\/]|\\\\)/.test(path)) return path
+  return path.replace(/\\/g, '/').replace(/^[a-z]:/, x => x.toUpperCase())
 }
 
 type Settle = {
@@ -121,7 +131,7 @@ export function settle(l: Ledger, s: Settle, now: number): Ledger {
       touches = touch(touches, path, { edits: 1 }, s.at)
     }
   }
-  if (s.ok && s.tool === 'Bash') {
+  if (s.ok && (s.tool === 'Bash' || s.tool === 'PowerShell')) {
     const found = bashResults(str(s.args.command), s.text, s.at)
     if (found.length) kind = 'publish'
     for (const r of found) results = addResult(results, r)
@@ -206,8 +216,10 @@ function createdResult(path: string, isNew: boolean, at: number): Result | null 
  */
 export function lineOf(file: string, newText: string): number {
   if (!newText) return 0
-  const i = file.indexOf(newText)
-  return i < 0 ? 0 : file.slice(0, i).split('\n').length
+  // The file may end its lines the Windows way while the edit's text does not.
+  const text = file.replace(/\r\n/g, '\n')
+  const i = text.indexOf(newText.replace(/\r\n/g, '\n'))
+  return i < 0 ? 0 : text.slice(0, i).split('\n').length
 }
 
 /**
@@ -251,11 +263,11 @@ export function newFileDiff(lines: string[], path: string, limit = 40): string {
 // ---------------------------------------------------------------- places
 
 export function place(path: string): { root: string; rel: string } {
-  const p = path.replace(/^\/home\/[^/]+/, '~')
+  const p = prettyDir(path)
   let m: RegExpExecArray | null
   if ((m = /^~\/projects\/([^/]+)\/(.*)$/.exec(p))) return { root: m[1] ?? '', rel: m[2] ?? '' }
-  if ((m = /^~\/\.config\/Claude\/scratch-workspaces\/[^/]+\/[^/]+\/[^/]+\/(.*)$/.exec(p))) return { root: "This chat's folder", rel: m[1] ?? '' }
-  if ((m = /^\/tmp\/claude-\d+\/[^/]+\/[^/]+\/scratchpad\/(.*)$/.exec(p))) return { root: 'Scratchpad', rel: m[1] ?? '' }
+  if ((m = /^~\/(?:\.config|AppData\/Roaming)\/Claude\/scratch-workspaces\/[^/]+\/[^/]+\/[^/]+\/(.*)$/.exec(p))) return { root: "This chat's folder", rel: m[1] ?? '' }
+  if ((m = /^(?:\/tmp\/claude-\d+|~\/AppData\/Local\/Temp\/claude)\/[^/]+\/[^/]+\/scratchpad\/(.*)$/.exec(p))) return { root: 'Scratchpad', rel: m[1] ?? '' }
   if ((m = /^~\/\.claude\/dev-mods\/[^/]+\/(.*)$/.exec(p))) return { root: 'Mods in progress', rel: m[1] ?? '' }
   if ((m = /^~\/\.claude\/(.*)$/.exec(p))) return { root: 'Claude config', rel: m[1] ?? '' }
   if ((m = /^~\/(Documents|Desktop|Downloads)\/([^/]+)\/(.*)$/.exec(p))) return { root: m[2] ?? '', rel: m[3] ?? '' }
@@ -264,7 +276,7 @@ export function place(path: string): { root: string; rel: string } {
 }
 
 export function prettyDir(path: string): string {
-  return path.replace(/^\/home\/[^/]+/, '~')
+  return slash(path).replace(/^(?:\/home|[A-Z]:\/Users)\/[^/]+/, '~')
 }
 
 // ---------------------------------------------------------------- file states
@@ -789,7 +801,7 @@ export function prStatusOf(json: string, at: number): PrStatus | null {
 /** A tool call that leaves work running past itself, as the background list keeps it; null for any other. */
 export function bgStarted(tool: string, a: Record<string, unknown>, text: string, now: number, fallbackId: string): Bg | null {
   const id = /\b(?:ID|id|task[_ ]?id|agentId)[:=]\s*"?([\w-]{4,})/.exec(text)?.[1] ?? fallbackId
-  if (tool === 'Bash' && a.run_in_background === true) {
+  if ((tool === 'Bash' || tool === 'PowerShell') && a.run_in_background === true) {
     return { id, kind: 'shell', label: str(a.description) || clip(str(a.command), 60), at: now }
   }
   if ((tool === 'Agent' || tool === 'Task') && a.run_in_background === true) {
@@ -945,7 +957,8 @@ export function str(v: unknown): string {
   return typeof v === 'string' ? v : ''
 }
 
-export function base(p: string): string {
+export function base(path: string): string {
+  const p = slash(path)
   const i = p.lastIndexOf('/')
   return i >= 0 ? p.slice(i + 1) : p
 }

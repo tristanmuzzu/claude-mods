@@ -39,7 +39,8 @@ Top to bottom:
   (eight at a time, Show more for the rest). Press a file for its diff, with
   the lines' real numbers, or ✎ to
   open it in your code editor: the first of VS Code, Cursor, Zed, Codium,
-  Sublime Text or GNOME Text Editor that is installed.
+  Sublime Text or GNOME Text Editor that is installed (Notepad on Windows
+  when there is none).
 
 - **Other chats**: the other chats that are doing something, the ones that
   need you first (needs you, working, waiting on background work), and the
@@ -80,11 +81,12 @@ It makes no model calls and sends nothing anywhere else.
   - Two times from the desktop app's own record of each listed chat (when you
     last opened or wrote in it, and when its last turn ended), to tell which
     finished chats you have not opened yet. These records live under
-    `~/.config/Claude/claude-code-sessions/`; the map only reads them.
+    `~/.config/Claude/claude-code-sessions/` (on Windows
+    `%APPDATA%\Claude\claude-code-sessions\`); the map only reads them.
 - **Runs these programs**, each by name with fixed arguments and no shell:
-  - `git` (`status`, `diff`, `log`, `rev-parse`, `rev-list`), read-only, in
-    projects the chat touches, to show what changed.
-  - `grep -c` to count lines in new files.
+  - `git` (`status`, `diff`, `log`, `rev-parse`, `rev-list`, and `grep -c` to
+    count lines in new files), read-only, in projects the chat touches, to
+    show what changed.
   - `python3 -I -c <script>` on the chat's own transcript, as above: the
     script (in `hooks/register.tsx`, `EXTRACT`) only reads that file and
     prints the rows the map uses. Without `python3` it falls back to `sed`
@@ -92,11 +94,15 @@ It makes no model calls and sends nothing anywhere else.
   - `gh pr view` for pull requests the chat opened, to show their checks.
   - `which` and `setsid` to find and start your code editor when you press
     ✎ (the first of VS Code, Cursor, Zed, Codium, Sublime Text, GNOME Text
-    Editor, gedit or Kate), or `gio open` when none is installed.
-  - `xdg-open` (or `open` on macOS) with a chat's `claude://` link when you
+    Editor, gedit or Kate), or `gio open` when none is installed. On Windows
+    `where.exe` finds it and `powershell.exe` runs one fixed `Start-Process`
+    line, with the file's name passed as a variable, never as code.
+  - `xdg-open` (`open` on macOS, `rundll32.exe url.dll,FileProtocolHandler` on
+    Windows) with a chat's `claude://` link when you
     press it on the board.
-- **Calls these desktop app tools itself:** `get_session` once at start, to
-  learn this chat's id, and `list_sessions` every 20 seconds, for the board.
+- **Calls these desktop app tools itself:** `get_session` at start, and every
+  few seconds until the app answers, to learn this chat's id,
+  and `list_sessions` every 20 seconds, for the board.
 - **Network:** only `gh pr view`, once a minute while a pull request the chat
   opened is open and recent or its checks run. It uses your own `gh` login;
   the map never reads or stores the token.
