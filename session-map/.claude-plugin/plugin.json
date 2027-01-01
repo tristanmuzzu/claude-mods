@@ -1,7 +1,7 @@
 {
   "name": "session-map",
-  "version": "0.8.1",
-  "description": "A calm side pane: what Claude is doing right now and where its task list stands, each request told as what you asked and what came of it, and where each project's changes stand in git.",
+  "version": "1.0.0",
+  "description": "The bare basics beside the chat, as plain text: what Claude is on, how far its steps are, what is not committed, and your limits. No timers, no polling, no animation.",
   "license": "MIT",
   "types": "./types/index.d.ts",
   "author": {
@@ -11,7 +11,6 @@
   "repository": "https://github.com/tristanmuzzu/claude-mods",
   "keywords": [
     "pane",
-    "dashboard",
     "git",
     "activity",
     "desktop"
