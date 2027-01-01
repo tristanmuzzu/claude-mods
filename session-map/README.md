@@ -1,28 +1,32 @@
 # session-map
 
-A side pane with the bare basics of one chat, as plain text:
+A side pane with the basics of one chat:
 
 - **Where it stands**: Working, Needs your answer, Waiting on background work,
-  Your call, Done, Stopped or Ended early, and since when.
-- **One line**: the step in progress, or what came of your last request.
-- **Steps**: how many of the task list are done.
-- **Projects**: for each project Claude edited in, how many files are not
-  committed and how many commits are not pushed.
-- **Limits**: context used before auto-compaction, the 5-hour limit and the
-  weekly limit.
+  Your call, Done, Stopped or Ended early, and since when. Under it the step in
+  progress, or what came of your last request.
+- **Steps**: a bar with one part per step of the task list.
+- **Usage**: the 5-hour limit and the weekly limit as rings, with when each
+  starts over. Amber from 75%, red from 90%.
+- **Your requests**: the last three, with their times.
+- **Git**: for each project Claude edited in, the files not committed and the
+  commits not pushed.
 
 `/map` opens or closes it.
 
-## Built to cost nothing
+## Built to cost almost nothing
 
-The pane has no repeating timers, polling, drawings or animation, and an idle chat runs none
-of its code. It redraws when a turn starts or ends, the task list moves, or
-Claude asks you something. Git runs when a turn ends, not per tool call.
+- No repeating timers and no polling: an idle chat runs none of its code.
+- Nothing moves. The rings are still images, painted once.
+- It redraws when a turn starts or ends, the task list moves, Claude asks you
+  something, or the usage figures changed. Those are read when a turn ends and
+  at most once a minute while Claude works.
+- Git runs when a turn ends, not per tool call.
 
 Versions before 1.0.0 showed much more (an animated icon, a heartbeat of
-steps, rings, a timeline, diffs, the other chats). On a laptop with two
-screens, closing that pane took the desktop app from about 4 processor threads
-to 0.7. The old map is in this repository's history at version 0.8.1.
+steps, a timeline, diffs, the other chats). On a laptop with two screens,
+closing that pane took the desktop app from about 4 processor threads to 0.7.
+That map is in this repository's history at version 0.8.1.
 
 ## Privacy
 

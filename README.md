@@ -6,7 +6,7 @@ noted.
 
 | Mod | What it adds |
 | --- | --- |
-| <img src="session-map/.claude-plugin/icon.png" width="40"> [**session-map**](session-map/README.md) | A plain side pane with the basics: what Claude is on, what is not committed, and your limits |
+| <img src="session-map/.claude-plugin/icon.png" width="40"> [**session-map**](session-map/README.md) | A calm side pane with the basics: what Claude is on, your usage as rings, your last requests and what is not in git yet |
 | <img src="working-dot/.claude-plugin/icon.png" width="40"> [**working-dot**](working-dot/README.md) | A green dot on a chat's sidebar title while Claude works in it |
 | <img src="plan-meter/.claude-plugin/icon.png" width="40"> [**plan-meter**](plan-meter/README.md) | Context and plan limits in one line above the prompt |
 

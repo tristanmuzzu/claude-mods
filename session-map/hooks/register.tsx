@@ -1,14 +1,15 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Now, Repo } from '../types'
-import { applyPlan, clip, EMPTY, headline, limitsLine, parseStatus, planLine, repoLine, saidOf, slash, STATE, stateLine, str, typed } from './model'
+import type { Now, PlanItem, Repo } from '../types'
+import { applyPlan, clip, clock, EMPTY, headline, parseStatus, planLine, repoLine, RING, rings, ringSvg, saidOf, slash, STATE, stateLine, str, typed } from './model'
 
-// The bare basics beside the chat, as plain text, at next to no cost. The rules that keep it so:
+// The basics beside the chat, at next to no cost. The rules that keep it so:
 //   - No timers and no polling. An idle chat runs none of this code.
-//   - No drawings and no animation: one looping SVG makes the app repaint at the screen's rate.
-//   - State changes only when a turn starts or ends, the task list moves, or Claude asks you
-//     something. Other tool calls pass straight through.
+//   - Nothing moves. The rings are still images: painted once, then left alone. One looping SVG
+//     makes the app repaint at the screen's rate for as long as the pane is open.
+//   - State changes only when a turn starts or ends, the task list moves, Claude asks you
+//     something, or a minute of work has passed (then the next tool call refreshes the rings).
 //   - Git runs once per project when a turn ends, never per tool call.
 // The fuller map (0.8.1) broke all four, in every open chat at once.
 
@@ -17,8 +18,11 @@ const PLAN_TOOL = 'mcp__ccd_turn__update_plan'
 const WRAP_TOOL = 'mcp__ccd_turn__wrap_up'
 const EDITS = new Set(['Edit', 'Write', 'NotebookEdit'])
 const MAX_REPOS = 4
+const REQUESTS = 3
+/** The rings are read again at most this often while Claude works. */
+const USAGE_MS = 60_000
 
-const now = atom({ plugin: 'session-map', key: 'now' } as const, EMPTY, { shape: 'now-1' })
+const now = atom({ plugin: 'session-map', key: 'now' } as const, EMPTY, { shape: 'now-2' })
 
 /** Folders Claude edited in since the last look at git. */
 const folders = new Set<string>()
@@ -26,6 +30,8 @@ const folders = new Set<string>()
 let wrap = { recap: '', ask: '' }
 /** Background work still running when the main loop stopped. */
 let running: string[] = []
+/** When the rings were last read. */
+let usageAt = 0
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -49,7 +55,7 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     const text = e.isMeta || e.command ? '' : typed(e.text)
-    if (text) await change($, n => ({ ...n, request: text, outcome: '', plan: [] }))
+    if (text) await change($, n => ({ ...n, requests: [{ text, at: Date.now() }, ...n.requests].slice(0, REQUESTS), outcome: '', plan: [] }))
     return next(e)
   })
 
@@ -64,6 +70,7 @@ export const register: Register = on => {
 
   on('tool.call', async ($, e, next) => {
     const args = e as unknown as Record<string, unknown>
+    if (e.agentId === undefined && Date.now() - usageAt > USAGE_MS) void usage($)
     if (e.tool === PLAN_TOOL) {
       const ran = await next(e)
       if (!ran.deny && !ran.isError) await change($, n => ({ ...n, plan: applyPlan(n.plan, args) }))
@@ -119,33 +126,75 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text } = $.ui.resolve(e)
+    const els = $.ui.resolve(e)
+    const { Box, Text } = els
+    const Svg = e.surface !== 'terminal' && 'Svg' in els ? els.Svg : null
     const n = await read($, now)
     const plan = planLine(n.plan)
-    const limits = limitsLine(n)
+    const usage = rings(n)
+    const unsaved = n.repos.filter(r => r.files || r.ahead)
+    const isBusy = n.state === 'working' || n.state === 'asking'
+    const row = (key: string, left: string, right: string, color?: string) => (
+      <Box key={key} flexDirection="row" gap={1} justifyContent="space-between" alignItems="center">
+        <Box flexShrink={1} minWidth={0}>
+          <Text wrap="truncate-end">{left}</Text>
+        </Box>
+        <Box flexShrink={0}>
+          {color ? <Text size="footnote" color={color}>{right}</Text> : <Text size="footnote" dimColor>{right}</Text>}
+        </Box>
+      </Box>
+    )
     return (
-      <Box flexDirection="column" gap={1} paddingY={1}>
+      <Box flexDirection="column" gap={2} paddingY={1}>
         <Box flexDirection="column">
-          <Text weight="semibold" color={STATE[n.state].color}>
+          <Text size="footnote" weight="semibold" color={STATE[n.state].color}>
             {stateLine(n)}
           </Text>
-          <Text wrap="wrap">{headline(n)}</Text>
-          {plan ? <Text dimColor>{plan}</Text> : null}
-        </Box>
-        {n.repos.length ? (
-          <Box flexDirection="column">
-            {n.repos.map(r => (
-              <Text key={r.root} wrap="truncate-end">
-                {`${r.name}: ${repoLine(r)}`}
+          <Text weight="semibold" wrap="wrap">
+            {headline(n)}
+          </Text>
+          {plan ? (
+            <Box flexDirection="column" paddingTop={1}>
+              {Svg ? <Box flexDirection="row" gap={0.5}>{n.plan.map((p, i) => <Box key={`step:${i}`} width={`${Math.floor(100 / n.plan.length)}%`} flexGrow={1} flexShrink={1} height={0.3} backgroundColor={STEP[p.status]} />)}</Box> : null}
+              <Text size="footnote" dimColor>
+                {plan}
               </Text>
-            ))}
+            </Box>
+          ) : null}
+        </Box>
+        {usage.length ? (
+          Svg ? (
+            <Box flexDirection="row">
+              {usage.map(u => (
+                <Box key={u.label} flexDirection="column" alignItems="center" width={`${Math.floor(100 / usage.length)}%`}>
+                  <Svg source={ringSvg(u.percent)} width={RING} height={RING} alt={`${u.label} ${u.percent}%`} />
+                  <Text size="footnote" weight="medium">{u.label}</Text>
+                  <Text size="caption" dimColor>{u.sub}</Text>
+                </Box>
+              ))}
+            </Box>
+          ) : (
+            <Text dimColor>{usage.map(u => `${u.label} ${u.percent}%`).join(' · ')}</Text>
+          )
+        ) : null}
+        {n.requests.length ? (
+          <Box flexDirection="column">
+            <Text size="footnote" weight="semibold">Your requests</Text>
+            {n.requests.map((q, i) => (i === 0 && isBusy ? row(`q:${q.at}`, q.text, 'now', 'claude') : row(`q:${q.at}`, q.text, clock(q.at))))}
           </Box>
         ) : null}
-        {limits ? <Text dimColor>{limits}</Text> : null}
+        {n.repos.length ? (
+          <Box flexDirection="column">
+            <Text size="footnote" weight="semibold">{unsaved.length ? 'Not saved to git yet' : 'Saved to git'}</Text>
+            {unsaved.length ? unsaved.map(r => row(r.root, r.name, repoLine(r))) : n.repos.map(r => row(r.root, r.name, 'all pushed', 'success'))}
+          </Box>
+        ) : null}
       </Box>
     )
   })
 }
+
+const STEP: Record<PlanItem['status'], string> = { completed: 'success', in_progress: 'claude', pending: 'promptBorder' }
 
 /** Opens the pane and asks for a fresh drawing: a pane reopened with the same props gets none by itself. */
 async function openPane($: EngineInterface, focus: boolean) {
@@ -164,15 +213,14 @@ async function change($: EngineInterface, fn: (n: Now) => Now) {
   }
 }
 
-/** Context and plan limits, read when a turn ends. */
+/** The plan limits; a reading that changes nothing redraws nothing. */
 async function usage($: EngineInterface) {
+  usageAt = Date.now()
   try {
-    const u = await $.session.usage({ breakdown: 'summary' })
-    const b = u.context.breakdown
-    const room = (b?.isAutoCompactEnabled && b.autoCompactThreshold) || u.context.window
-    const context = room ? Math.min(100, Math.round(((u.context.tokens ?? 0) / room) * 100)) : null
-    const limits = (u.rateLimits ?? []).map(l => ({ kind: String(l.kind), percent: Math.round(l.percentUsed) }))
-    await change($, n => ({ ...n, context, limits: limits.length ? limits : n.limits }))
+    const u = await $.session.usage()
+    const limits = (u.rateLimits ?? []).map(l => ({ kind: String(l.kind), percent: Math.round(l.percentUsed), resetsAt: l.resetsAt ?? null }))
+    const was = await read($, now)
+    if (limits.length && JSON.stringify(rings({ ...was, limits })) !== JSON.stringify(rings(was))) await change($, n => ({ ...n, limits }))
   } catch {
     // Shown again after the next turn.
   }

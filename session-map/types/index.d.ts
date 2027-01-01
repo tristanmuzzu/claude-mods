@@ -6,20 +6,23 @@ export type State = 'ready' | 'working' | 'asking' | 'background' | 'done' | 'qu
 /** One project Claude worked in, as git reported it when the last turn ended. */
 export type Repo = { root: string; name: string; files: number; ahead: number }
 
+/** A request you typed, and when. */
+export type Request = { text: string; at: number }
+
+/** A plan window: `five_hour` or `seven_day`, in percent, and when it starts over. */
+export type Limit = { kind: string; percent: number; resetsAt: string | null }
+
 /** Everything the pane shows. */
 export type Now = {
   state: State
   /** When that state began. */
   at: number
-  /** What you asked last. */
-  request: string
+  /** What you asked last, newest first; the pane shows three. */
+  requests: Request[]
   /** What came of it, or what Claude waits on. */
   outcome: string
   plan: PlanItem[]
-  /** Percent of the context used before it is compacted; null until known. */
-  context: number | null
-  /** The plan's 5-hour and weekly windows, in percent. */
-  limits: { kind: string; percent: number }[]
+  limits: Limit[]
   repos: Repo[]
   /** The main loop's turn in progress, so a nested turn's end does not end it. */
   turn: string | null

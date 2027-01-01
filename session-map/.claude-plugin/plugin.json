@@ -1,7 +1,7 @@
 {
   "name": "session-map",
-  "version": "1.0.0",
-  "description": "The bare basics beside the chat, as plain text: what Claude is on, how far its steps are, what is not committed, and your limits. No timers, no polling, no animation.",
+  "version": "1.1.1",
+  "description": "The basics beside the chat: what Claude is on, how far its steps are, your plan limits as rings, your last requests and what is not in git yet. No timers, no polling, nothing that moves.",
   "license": "MIT",
   "types": "./types/index.d.ts",
   "author": {
